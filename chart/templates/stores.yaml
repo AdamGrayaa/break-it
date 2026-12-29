@@ -1,0 +1,79 @@
+apiVersion: v1
+kind: Secret
+metadata: { name: postgres }
+# A throwaway password for a pretend shop that is never reachable from outside.
+stringData: { POSTGRES_USER: shop, POSTGRES_PASSWORD: shop, POSTGRES_DB: shop }
+---
+apiVersion: apps/v1
+kind: StatefulSet # like a Deployment, but the copy keeps its name and its disk
+metadata: { name: postgres }
+spec:
+  serviceName: postgres
+  selector: { matchLabels: { app: postgres } }
+  template:
+    metadata: { labels: { app: postgres } }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: postgres
+          image: {{ .Values.images.postgres }}
+          envFrom: [{ secretRef: { name: postgres } }]
+          ports: [{ containerPort: 5432 }]
+          resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 384Mi } }
+          readinessProbe: { exec: { command: [pg_isready, -U, shop] }, periodSeconds: 2 }
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 1Gi } } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: postgres }
+spec: { selector: { app: postgres }, ports: [{ port: 5432 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: redis }
+spec:
+  selector: { matchLabels: { app: redis } }
+  template:
+    metadata: { labels: { app: redis } }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: redis
+          image: {{ .Values.images.redis }}
+          args: [redis-server, --save, "", --maxmemory, 64mb, --maxmemory-policy, volatile-ttl]
+          ports: [{ containerPort: 6379 }]
+          resources: { requests: { cpu: 50m, memory: 32Mi }, limits: { memory: 128Mi } }
+          readinessProbe: { tcpSocket: { port: 6379 }, periodSeconds: 2 }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: redis }
+spec: { selector: { app: redis }, ports: [{ port: 6379 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: toxiproxy }
+spec:
+  selector: { matchLabels: { app: toxiproxy } }
+  template:
+    metadata:
+      labels: { app: toxiproxy }
+      annotations: { settings: {{ .Files.Get "files/toxiproxy.json" | sha256sum | trunc 12 | quote }} }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: toxiproxy
+          image: {{ .Values.images.toxiproxy }}
+          args: [-host=0.0.0.0, -config=/config/toxiproxy.json]
+          ports: [{ containerPort: 8474 }, { containerPort: 5432 }, { containerPort: 6379 }]
+          resources: { requests: { cpu: 50m, memory: 32Mi }, limits: { memory: 128Mi } }
+          volumeMounts: [{ name: config, mountPath: /config }]
+      volumes: [{ name: config, configMap: { name: settings } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: toxiproxy }
+spec: { selector: { app: toxiproxy }, ports: [{ name: api, port: 8474 }, { name: database, port: 5432 }, { name: redis, port: 6379 }] }

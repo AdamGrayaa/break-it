@@ -1,0 +1,27 @@
+# promtool test rules tests/rules.test.yml
+rule_files: [../chart/files/rules.yml]
+evaluation_interval: 1s
+tests:
+  - name: a healthy shop is quiet
+    interval: 1s
+    input_series:
+      - { series: 'shop_visits_total{kind="browse",result="ok"}', values: "0+20x60" }
+      - { series: 'shop_visits_total{kind="browse",result="failed"}', values: "0+0x60" }
+      - { series: 'up{job="shop",instance="a"}', values: "1x60" }
+    alert_rule_test:
+      - { eval_time: 50s, alertname: ShoppersFailing, exp_alerts: [] }
+      - { eval_time: 50s, alertname: BudgetGone, exp_alerts: [] }
+      - { eval_time: 50s, alertname: CopyMissing, exp_alerts: [] }
+  - name: errors page someone within seconds
+    interval: 1s
+    input_series:
+      - { series: 'shop_visits_total{kind="browse",result="ok"}', values: "0+20x30 600+10x30" }
+      - { series: 'shop_visits_total{kind="browse",result="failed"}', values: "0+0x30 0+10x30" }
+      - { series: 'up{job="shop",instance="a"}', values: "1x30 0x30" }
+    alert_rule_test:
+      - eval_time: 38s
+        alertname: ShoppersFailing
+        exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "More than 1 in 20 shoppers get an error" } }]
+      - eval_time: 38s
+        alertname: CopyMissing
+        exp_alerts: [{ exp_labels: { severity: ticket }, exp_annotations: { summary: "A copy of a service does not answer" } }]

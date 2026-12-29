@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parapluie</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 17a14 14 0 0 1 28 0l-4.700-2-4.600 2-4.700-2-4.700 2-4.600-2z' fill='%23c8452f'/%3E%3Cpath d='M16 3v23a3 3 0 0 0 6 0' fill='none' stroke='%2317382f' stroke-width='2'/%3E%3C/svg%3E">
+<style>
+:root{--ink:#17302b;--rain:#dbe6ea;--soft:#50686a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--rain);color:var(--ink);font:400 1.0625rem/1.5 "Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif}
+header,main{max-width:74rem;margin:auto;padding:1.25rem clamp(1.25rem,4vw,3rem)}
+header{display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:1.25rem}
+h1{font-size:clamp(2.5rem,7vw,5rem);line-height:.98;letter-spacing:-.04em;margin:1.5rem 0 2rem;max-width:12ch;text-wrap:balance}
+button{font:inherit;font-weight:650;border:0;border-radius:99px;min-height:2.9rem;padding:.4rem 1.3rem;background:var(--ink);color:#fff;cursor:pointer}
+button:hover{background:#29514a}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+#note{background:#ffdf9e;border-radius:12px;padding:.75rem 1.1rem;margin-bottom:1.25rem}
+#note.bad{background:#a62a1a;color:#fff}
+#note:empty{display:none}
+#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:1.25rem;list-style:none;margin:0;padding:0}
+#list li{background:#f7fafb;border-radius:22px;padding:1.4rem;display:grid;gap:.15rem}
+#list svg{width:100%;height:11rem;margin-bottom:.75rem}
+#list h2{margin:0;font-size:1.375rem;letter-spacing:-.02em}
+#list p{margin:0;color:var(--soft)}
+.buy{display:flex;justify-content:space-between;align-items:center;margin-top:.8rem;font-size:1.25rem;font-weight:700}
+.buy button{font-size:1.0625rem}
+</style>
+</head>
+<body>
+<header><span>Parapluie</span><button id="pay" disabled>Your basket is empty</button></header>
+<main>
+<h1>Umbrellas for Luxembourg weather</h1>
+<div id="note" role="status"></div>
+<ul id="list"></ul>
+</main>
+<script>
+// A pretend shop: no real money, no real umbrellas.
+const $ = (id) => document.getElementById(id), me = crypto.randomUUID?.() ?? String(Math.random()).slice(2).padEnd(12, "0");
+const basket = {};
+let prices = {}, order = null;
+const euros = (cents) => new Intl.NumberFormat("en", { style: "currency", currency: "EUR" }).format(cents / 100);
+function note(text, bad) { $("note").textContent = text || ""; $("note").className = bad ? "bad" : ""; }
+async function ask(path, body) {
+  const answer = await fetch(path, body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!answer.ok) throw new Error(answer.status);
+  return answer.json();
+}
+function count() {
+  const pieces = Object.values(basket).reduce((sum, n) => sum + n, 0), total = Object.entries(basket).reduce((sum, [sku, n]) => sum + n * prices[sku], 0);
+  $("pay").disabled = !pieces;
+  $("pay").textContent = pieces ? `Pay ${euros(total)}` : "Your basket is empty";
+}
+async function load() {
+  try {
+    const { products, levels, stand_in } = await ask("api/products");
+    note(stand_in);
+    $("list").replaceChildren(...products.map(({ sku, name, colour, cents }) => {
+      prices[sku] = cents;
+      const item = document.createElement("li");
+      item.innerHTML = '<svg viewBox="0 0 32 32" aria-hidden="true"><path class="cloth" d="M2 17a14 14 0 0 1 28 0l-4.700-2-4.600 2-4.700-2-4.700 2-4.600-2z"/><path d="M16 3v23a3 3 0 0 0 6 0" fill="none" stroke="#17302b" stroke-width="1.300" stroke-linecap="round"/></svg><h2></h2><p></p><div class="buy"><span></span><button>Add to basket</button></div>';
+      item.querySelector(".cloth").setAttribute("fill", colour);
+      item.querySelector("h2").textContent = name;
+      item.querySelector("p").textContent = levels ? `${levels[sku]} in stock` : "Stock unknown";
+      item.querySelector("span").textContent = euros(cents);
+      item.querySelector("button").setAttribute("aria-label", `Add ${name} to basket`);
+      item.querySelector("button").onclick = async () => {
+        try { note((await ask(`api/baskets/${me}`, { sku })).stand_in); basket[sku] = (basket[sku] || 0) + 1; order = null; count(); }
+        catch { note("We couldn't add that. Please try again.", true); }
+      };
+      return item;
+    }));
+  } catch { note("The shop doesn't answer. We'll keep trying.", true); setTimeout(load, 3000); }
+}
+$("pay").onclick = async () => {
+  $("pay").disabled = true;
+  order ??= crypto.randomUUID?.() ?? me + Date.now(); // the same number when you try again, so you never pay twice
+  try {
+    const { stand_in } = await ask(`api/checkout/${me}`, { order, items: basket });
+    for (const sku in basket) delete basket[sku];
+    order = null;
+    note(stand_in || "Paid. Your pretend umbrella is on its way.");
+  } catch { note("The checkout failed. Nothing was charged twice, so you can safely try again.", true); }
+  count();
+};
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,73 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # the "Run workflow" button
+
+permissions:
+  contents: read
+
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install --quiet --requirement requirements.txt pytest
+      - run: python -m pytest --quiet
+      - run: node --test tests/screen.test.mjs
+      - name: Test the alarm rules
+        run: docker run --rm --volume "$PWD:/repo" --workdir /repo/tests --entrypoint promtool prom/prometheus:v3.8.0 test rules rules.test.yml
+      - run: helm lint chart
+
+  # The real thing: a Kubernetes cluster, the whole shop, and every drill for real.
+  cluster:
+    needs: quick
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install --quiet --requirement requirements.txt
+      - name: Open the shop
+        run: bash up.sh
+      - name: Let it warm up
+        run: sleep 20
+      - name: Break it, and check that it recovers
+        run: python -m tests.live
+      - name: Rush hour
+        run: python -m tests.live rush
+      - name: What happened, if something went wrong
+        if: failure()
+        run: |
+          kubectl --namespace shop get pods,hpa
+          kubectl --namespace shop get events --sort-by .lastTimestamp | tail -30
+          kubectl --namespace shop logs deployment/control --tail 50
+
+  # Puts the demo online. GitHub offers this for free on public repositories only.
+  demo:
+    needs: quick
+    if: github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: control/web
+      - id: publish
+        uses: actions/deploy-pages@v5

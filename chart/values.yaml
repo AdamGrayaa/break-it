@@ -1,0 +1,28 @@
+image: break-it:latest
+platform: Kubernetes
+
+# Every service runs the same image with a different start command.
+# cpu: what a copy may use. memory: where Kubernetes stops it.
+services:
+  web: { copies: 2, cpu: 350m, memory: 160Mi, http: true }
+  catalog: { copies: 2, cpu: 300m, memory: 128Mi, http: true }
+  basket: { copies: 2, cpu: 300m, memory: 128Mi, http: true }
+  stock: { copies: 2, cpu: 300m, memory: 128Mi, http: true }
+  orders: { copies: 2, cpu: 400m, memory: 128Mi, http: true }
+  payment: { copies: 2, cpu: 300m, memory: 128Mi, http: true }
+  mail: { copies: 2, cpu: 300m, memory: 128Mi, http: false }
+  shoppers: { copies: 1, cpu: 1000m, memory: 192Mi, http: false }
+
+# In a rush Kubernetes adds storefront copies until they are about 60% busy.
+autoscale: { service: web, min: 2, max: 6, cpuPercent: 60 }
+
+shoppersPerSecond: 24
+
+# Ports on the machine itself, for a local cluster.
+nodePorts: { control: 30000, shop: 30080 }
+
+images:
+  postgres: postgres:18-alpine
+  redis: redis:8-alpine
+  prometheus: prom/prometheus:v3.8.0
+  toxiproxy: ghcr.io/shopify/toxiproxy:2.12.0

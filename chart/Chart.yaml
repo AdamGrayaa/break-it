@@ -1,0 +1,5 @@
+apiVersion: v2
+name: break-it
+description: A small shop to break on purpose, with its control room
+version: 1.0.0
+appVersion: "1.0.0"

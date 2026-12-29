@@ -1,0 +1,17 @@
+{
+  // Opens the whole project in the browser, with a Kubernetes cluster inside. Nothing on your computer.
+  "name": "Break-it control room",
+  "image": "mcr.microsoft.com/devcontainers/python:3.13",
+  "hostRequirements": { "cpus": 4 },
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
+    "ghcr.io/devcontainers/features/kubectl-helm-minikube:1": { "minikube": "none" }
+  },
+  "postCreateCommand": "sudo curl -sSLo /usr/local/bin/kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 && sudo chmod +x /usr/local/bin/kind && pip install -r requirements.txt pytest",
+  "postStartCommand": "bash up.sh",
+  "forwardPorts": [8000, 8080],
+  "portsAttributes": {
+    "8000": { "label": "Control room", "onAutoForward": "openBrowser" },
+    "8080": { "label": "Shop", "onAutoForward": "silent" }
+  }
+}

@@ -1,0 +1,21 @@
+# Who may talk to whom. Only the control room and Prometheus reach the operators' port,
+# so nobody inside the shop can break it by accident.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: shop }
+spec:
+  podSelector: { matchLabels: { part-of: shop } }
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: 8080 }]
+    - ports: [{ port: 9000 }]
+      from: [{ podSelector: { matchExpressions: [{ key: app, operator: In, values: [control, prometheus] }] } }]
+---
+# The database and Redis are only reached through Toxiproxy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: stores }
+spec:
+  podSelector: { matchExpressions: [{ key: app, operator: In, values: [postgres, redis] }] }
+  policyTypes: [Ingress]
+  ingress: [{ from: [{ podSelector: { matchLabels: { app: toxiproxy } } }] }]

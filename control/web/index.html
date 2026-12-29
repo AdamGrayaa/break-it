@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en" data-mode="demo">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Break-it control room</title>
+<meta name="claude:search" content="An interactive 3D control room for a small pretend umbrella shop made of nine parts. Crash, slow or cut off a part and watch marbles, alarms and charts show how the shop recovers. Includes guess-first drills and incident reports. Also known as a chaos engineering or reliability demo.">
+<meta name="description" content="A small online shop made of nine parts. Break them on purpose and watch it recover.">
+<meta name="theme-color" content="#dfe5e6">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/national-park.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="modulepreload" href="vendor/three.js">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<a class="skip" href="#desk">Skip to the controls</a>
+<div class="room">
+  <section class="view" aria-label="The shop">
+    <canvas id="machine" aria-hidden="true"></canvas>
+    <header>
+      <p class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 17a14 14 0 0 1 28 0l-4.7-2-4.6 2-4.7-2-4.7 2-4.6-2z"/><path class="stick" d="M16 3v23a3 3 0 0 0 6 0"/></svg>Break-it control room</p>
+      <h1 id="headline" aria-live="polite">Opening the shop</h1>
+      <p id="source"></p>
+    </header>
+    <div id="labels"></div>
+    <ul class="key" aria-label="What the marbles mean">
+      <li class="ok">Served</li><li class="stand_in">Got a stand-in</li><li class="failed">Error</li><li class="gate">Breaker open</li>
+    </ul>
+  </section>
+
+  <aside id="desk" class="desk" aria-label="Controls" tabindex="-1">
+    <section id="part" aria-live="off"></section>
+    <section class="whole">
+      <h2>The whole shop</h2>
+      <label class="switch"><input type="checkbox" id="protect" checked><span class="track"></span><span><b>Protections</b><small>Timeouts, retries, breakers and stand-ins</small></span></label>
+      <label class="switch"><input type="checkbox" id="rush"><span class="track"></span><span><b>Rush hour</b><small>8 times more shoppers</small></span></label>
+      <button id="fix-all" class="key-cap plain">Fix everything</button>
+    </section>
+  </aside>
+</div>
+
+<section class="alarms" aria-label="Alarms"><ul id="alarms"></ul></section>
+
+<main>
+  <section class="numbers">
+    <figure class="chart" id="chart-visits">
+      <figcaption><h2>What shoppers got</h2><p>Visits each second, last two minutes</p></figcaption>
+      <div class="legend" id="legend"></div>
+      <div class="plot"></div>
+    </figure>
+    <figure class="chart" id="chart-wait">
+      <figcaption><h2>How long they waited</h2><p>19 of 20 shoppers were faster than this</p></figcaption>
+      <div class="legend" id="wait-now"></div>
+      <div class="plot"></div>
+    </figure>
+    <div class="shopper">
+      <div class="phone" id="phone"></div>
+      <div class="shopper-text">
+        <h2>What a shopper sees</h2>
+        <dl id="kinds"></dl>
+        <a id="open-shop" href="http://localhost:8080" target="_blank" rel="noopener" hidden>Go shopping yourself</a>
+      </div>
+    </div>
+    <dl class="books" id="books"></dl>
+  </section>
+
+  <section class="drills">
+    <h2>Drills</h2>
+    <p class="intro">Guess what will happen before you break it. Real teams train like this, and call it chaos engineering.</p>
+    <div class="drill-grid"><ol id="drill-list"></ol><div id="drill" class="drill"></div></div>
+  </section>
+
+  <section class="log">
+    <h2>Incident reports</h2>
+    <p class="intro">Everything you break gets a report, written while it happens.</p>
+    <div id="incidents"></div>
+  </section>
+</main>
+<footer><p id="about"></p></footer>
+<div id="toast" role="status"></div>
+</body>
+</html>

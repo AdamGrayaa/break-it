@@ -1,0 +1,79 @@
+{{- range $name, $it := .Values.services }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: { app: {{ $name }}, part-of: shop }
+spec:
+  {{- if ne $name $.Values.autoscale.service }}
+  replicas: {{ $it.copies }}
+  {{- end }}
+  selector: { matchLabels: { app: {{ $name }} } }
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  template:
+    metadata: { labels: { app: {{ $name }}, part-of: shop } }
+    spec:
+      {{- include "pod" $ | nindent 6 }}
+      # Copies of one service go to different machines when there is a choice.
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: { matchLabels: { app: {{ $name }} } } }
+      containers:
+        - name: {{ $name }}
+          image: {{ $.Values.image }}
+          imagePullPolicy: IfNotPresent
+          command: [python, -m, shop.{{ $name }}]
+          {{- if eq $name "shoppers" }}
+          env: [{ name: SHOPPERS_PER_SECOND, value: {{ $.Values.shoppersPerSecond | quote }} }]
+          {{- end }}
+          ports:
+            {{- if $it.http }}
+            - { name: http, containerPort: 8080 }
+            {{- end }}
+            - { name: admin, containerPort: 9000 }
+          securityContext: {{- include "locked" $ | nindent 12 }}
+          resources:
+            requests: { cpu: 100m, memory: 64Mi }
+            limits: { cpu: {{ $it.cpu }}, memory: {{ $it.memory }} }
+          # Not ready: no shoppers are sent here. Not alive: the copy is restarted.
+          readinessProbe: { httpGet: { path: /health, port: admin }, periodSeconds: 1, timeoutSeconds: 2, failureThreshold: 2 }
+          livenessProbe: { httpGet: { path: /alive, port: admin }, periodSeconds: 5, timeoutSeconds: 4, failureThreshold: 4 }
+          startupProbe: { httpGet: { path: /alive, port: admin }, periodSeconds: 1, failureThreshold: 60 }
+{{- if $it.http }}
+---
+# One address for shoppers and services. It only leads to copies that are ready.
+apiVersion: v1
+kind: Service
+metadata: { name: {{ $name }} }
+spec:
+  selector: { app: {{ $name }} }
+  ports: [{ name: http, port: 8080 }]
+{{- end }}
+---
+# The address of every copy, ready or not, for the control room and Prometheus.
+apiVersion: v1
+kind: Service
+metadata: { name: {{ $name }}-copies }
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: { app: {{ $name }} }
+  ports: [{ name: admin, port: 9000 }]
+{{- end }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: {{ .Values.autoscale.service }} }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: {{ .Values.autoscale.service }} }
+  minReplicas: {{ .Values.autoscale.min }}
+  maxReplicas: {{ .Values.autoscale.max }}
+  metrics:
+    # 60% of what a copy may use. Kubernetes counts from the request (100m), so the limit is converted.
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: AverageValue, averageValue: {{ div (mul (trimSuffix "m" (index .Values.services .Values.autoscale.service).cpu | int) .Values.autoscale.cpuPercent) 100 }}m }
+  behavior:
+    scaleUp: { stabilizationWindowSeconds: 0, policies: [{ type: Pods, value: 2, periodSeconds: 10 }] }
+    scaleDown: { stabilizationWindowSeconds: 45, policies: [{ type: Pods, value: 1, periodSeconds: 10 }] }

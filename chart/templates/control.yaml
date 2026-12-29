@@ -1,0 +1,63 @@
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: settings }
+data: {{- (.Files.Glob "files/*").AsConfig | nindent 2 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: prometheus }
+spec:
+  selector: { matchLabels: { app: prometheus } }
+  template:
+    metadata:
+      labels: { app: prometheus }
+      annotations: { settings: {{ (.Files.Glob "files/*.yml").AsConfig | sha256sum | trunc 12 | quote }} }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 65534, fsGroup: 65534, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: prometheus
+          image: {{ .Values.images.prometheus }}
+          args: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/data, --storage.tsdb.retention.time=2h]
+          securityContext: {{- include "locked" . | nindent 12 }}
+          ports: [{ containerPort: 9090 }]
+          resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 512Mi } }
+          readinessProbe: { httpGet: { path: /-/ready, port: 9090 }, periodSeconds: 2 }
+          volumeMounts: [{ name: config, mountPath: /etc/prometheus }, { name: data, mountPath: /data }]
+      volumes: [{ name: config, configMap: { name: settings } }, { name: data, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: prometheus }
+spec: { selector: { app: prometheus }, ports: [{ port: 9090 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: control }
+spec:
+  strategy: { type: Recreate } # two rooms giving different orders would be confusing
+  selector: { matchLabels: { app: control } }
+  template:
+    metadata: { labels: { app: control } }
+    spec:
+      {{- include "pod" . | nindent 6 }}
+      containers:
+        - name: control
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          command: [python, -m, control.room]
+          env: [{ name: PLATFORM, value: {{ .Values.platform }} }]
+          securityContext: {{- include "locked" . | nindent 12 }}
+          ports: [{ containerPort: 8000 }]
+          resources: { requests: { cpu: 100m, memory: 64Mi }, limits: { memory: 192Mi } }
+          readinessProbe: { httpGet: { path: /health, port: 8000 }, periodSeconds: 2 }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: control }
+spec: { type: NodePort, selector: { app: control }, ports: [{ port: 8000, nodePort: {{ .Values.nodePorts.control }} }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: door }
+spec: { type: NodePort, selector: { app: web }, ports: [{ port: 8080, nodePort: {{ .Values.nodePorts.shop }} }] }

@@ -1,0 +1,55 @@
+# When to raise an alarm. The control room shows these on its alarm panel.
+# Alarms watch what shoppers feel first, and the machinery second.
+groups:
+  - name: shop
+    rules:
+      - record: shop:visits_failed:ratio10s
+        expr: sum(rate(shop_visits_total{result="failed"}[10s])) / sum(rate(shop_visits_total[10s]))
+
+      - alert: ShoppersFailing
+        expr: shop:visits_failed:ratio10s > 0.05
+        for: 2s
+        labels: {severity: page}
+        annotations: {summary: "More than 1 in 20 shoppers get an error"}
+
+      - alert: ShopSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(shop_visit_seconds_bucket[10s]))) > 1.5
+        for: 2s
+        labels: {severity: page}
+        annotations: {summary: "1 in 20 shoppers waits longer than 1.5 seconds"}
+
+      - alert: BudgetGone
+        expr: sum(increase(shop_visits_total{result="failed"}[10m])) / sum(increase(shop_visits_total[10m])) > 0.01
+        for: 2s
+        labels: {severity: page}
+        annotations: {summary: "More than 1% of visits failed in the last 10 minutes"}
+
+      - alert: StandIns
+        expr: sum(rate(shop_visits_total{result="stand_in"}[10s])) / sum(rate(shop_visits_total[10s])) > 0.05
+        for: 2s
+        labels: {severity: ticket}
+        annotations: {summary: "Shoppers are getting stand-ins instead of the real thing"}
+
+      - alert: BreakerOpen
+        expr: max(shop_breaker_open) > 0
+        for: 1s
+        labels: {severity: ticket}
+        annotations: {summary: "A service has stopped calling another one"}
+
+      - alert: CopyMissing
+        expr: sum(up{job="shop"} == bool 0) > 0
+        for: 1s
+        labels: {severity: ticket}
+        annotations: {summary: "A copy of a service does not answer"}
+
+      - alert: PaymentsWaiting
+        expr: max(shop_orders_waiting) > 10
+        for: 2s
+        labels: {severity: ticket}
+        annotations: {summary: "More than 10 orders are not paid yet"}
+
+      - alert: MailsWaiting
+        expr: max(shop_mails_waiting) > 25
+        for: 2s
+        labels: {severity: ticket}
+        annotations: {summary: "More than 25 confirmation mails are not sent yet"}

@@ -1,0 +1,72 @@
+"""Run every drill against the real, running shop and check that its answer is true.
+
+    python -m tests.live          the six drills, about two minutes
+    python -m tests.live rush     rush hour on Kubernetes: copies must be added
+"""
+import asyncio
+import sys
+
+import aiohttp
+
+from tests.watch import frames, order, split, trial
+
+
+def visits(frame, kind, result):
+    return frame["visits"][kind][result]
+
+
+CHECKS = [
+    ("payment:down", True, 12, "orders are accepted, nobody gets an error",
+     lambda seen: seen["failed"] == 0 and seen["orders"]["waiting"] > 5 and seen["end"]["orders"]["waiting"] < seen["orders"]["waiting"]),
+    ("mail:down", True, 14, "mails wait, nobody gets an error, then they go out",
+     lambda seen: seen["failed"] == 0 and seen["orders"]["mails"] > 15 and seen["end"]["orders"]["mails"] < 10),
+    ("web:crash", True, 6, "a handful of errors, then both copies are back",
+     lambda seen: seen["failed"] < 40 and sum(copy["up"] for copy in seen["end"]["services"]["web"]["copies"]) >= 2),
+    ("stock:slow", True, 14, "people still browse, and quickly",
+     lambda seen: visits(seen["frame"], "browse", "failed") < 0.5 and visits(seen["frame"], "browse", "stand_in") > 5 and seen["wait"] < 1.5),
+    ("database:down", True, 12, "people browse but cannot order",
+     lambda seen: visits(seen["frame"], "browse", "failed") < 0.5 and visits(seen["frame"], "checkout", "ok") < 0.3 and visits(seen["frame"], "checkout", "failed") > 1),
+    ("stock:slow", False, 18, "without protections everyone is stuck", lambda seen: seen["during"]["failed"] > 80),
+]
+
+
+async def drills(http):
+    good = True
+    for what, protected, seconds, claim, check in CHECKS:
+        # Off protections leaves a long line of stuck requests behind, so that drill comes last.
+        seen = await trial(http, what, protected, seconds)
+        right = check(seen)
+        good &= right
+        print("ok  " if right else "WRONG", f"{what:14}", claim, seen["during"], f"{seen['failed']:.0f} failed", seen["orders"], flush=True)
+    return good
+
+
+async def rush(http):
+    await order(http, do="rush", on=True)
+    start, first, most, hurt, calm = None, None, 0, 0, 0
+    async for frame in frames(http):
+        start = start or frame["time"]
+        copies = sum(copy["up"] for copy in frame["services"]["web"]["copies"])
+        first = first or copies
+        failed = split(frame)["failed"]
+        hurt = max(hurt, failed)
+        calm = calm + 1 if failed < 3 else 0
+        if copies > most:
+            most = copies
+            print(f"{frame['time'] - start:4.0f} s  {copies} copies, {failed}% of visits fail", flush=True)
+        if (most > first and calm > 7 and frame["time"] - start > 20) or frame["time"] - start > 110:
+            print(f"{frame['time'] - start:4.0f} s  {copies} copies, {failed}% of visits fail. Worst moment: {hurt}%")
+            return most > first and calm > 7
+
+
+async def main():
+    async with aiohttp.ClientSession() as http:
+        try:
+            return await (rush if "rush" in sys.argv else drills)(http)
+        finally:
+            await order(http, do="fix-all")
+            await order(http, do="protect", on=True)
+
+
+if __name__ == "__main__":
+    sys.exit(0 if asyncio.run(main()) else 1)
