@@ -34,8 +34,12 @@ jobs:
       - run: helm lint chart
 
   # The real thing: a Kubernetes cluster, the whole shop, and every drill for real.
+  # The drills and the rush hour each get a cluster of their own, at the same time.
   cluster:
-    needs: quick
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [drills, rush]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -50,10 +54,7 @@ jobs:
       - name: Let it warm up
         run: sleep 20
       - name: Break it, and check that it recovers
-        run: python -m tests.live
-      - name: Rush hour
-        if: ${{ !cancelled() }}
-        run: python -m tests.live rush
+        run: python -m tests.live ${{ matrix.part }}
       - name: What happened, if something went wrong
         if: failure()
         run: |
