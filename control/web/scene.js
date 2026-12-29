@@ -103,6 +103,32 @@ export class Machine {
   }
   at(mesh, x, y, z, rx = 0, ry = 0, rz = 0) { mesh.position.set(x, y, z); mesh.rotation.set(rx, ry, rz); return mesh; }
 
+  /** Melt the pieces of a group into one mesh per material. Far less work for a phone. */
+  melt(group, except) {
+    group.updateMatrixWorld(true);
+    const home = group.matrixWorld.clone().invert(), piles = new Map(), used = [];
+    const collect = (node) => {
+      if (node === except) return;
+      if (node.isMesh) {
+        const shape = (node.geometry.index ? node.geometry.toNonIndexed() : node.geometry.clone()).applyMatrix4(home.clone().multiply(node.matrixWorld));
+        piles.set(node.material, [...(piles.get(node.material) || []), shape]);
+        used.push(node.geometry);
+      }
+      node.children.forEach(collect);
+    };
+    collect(group);
+    group.clear();
+    for (const [material, shapes] of piles) {
+      const mesh = new T.Mesh(T.mergeGeometries(shapes), material);
+      mesh.castShadow = mesh.receiveShadow = true;
+      group.add(mesh);
+      shapes.forEach((shape) => shape.dispose());
+    }
+    used.forEach((shape) => shape.dispose());
+    if (except) group.add(except);
+    return group;
+  }
+
   makePart(name, x, z) {
     const group = new T.Group(), body = new T.Group();
     group.position.set(x, 0, z);
@@ -110,6 +136,8 @@ export class Machine {
     pad.position.y = 0.08;
     body.position.y = 0.19;
     body.add(...this[`build_${name}`]());
+    const wheel = name === "redis" ? this.melt(this.wheel) : null;
+    this.melt(body, wheel);
     // Its own materials, so that a broken part can lose its colour alone.
     const paints = new Map();
     body.traverse((mesh) => {
@@ -144,7 +172,6 @@ export class Machine {
     cloth.castShadow = true; cloth.position.y = 0.62;
     umbrella.add(cloth, this.at(this.cylinder(0.022, 0.022, 1.25, C.dark), 0, 0.56, 0), this.at(this.cylinder(0.006, 0.03, 0.14, C.brass, { metalness: 1, roughness: 0.2 }), 0, 1.2, 0));
     umbrella.position.set(0.25, 1.15, -0.1); umbrella.rotation.z = -0.16;
-    this.umbrella = umbrella;
     return [...out, umbrella];
   }
   build_catalog() {
@@ -255,6 +282,7 @@ export class Machine {
       const post = this.cylinder(0.025, 0.04, p.y - 0.12, C.steel, { metalness: 1, roughness: 0.25 }, 10), tie = this.box(0.27, 0.03, 0.05, C.steel, 0.01, { metalness: 1, roughness: 0.25 });
       group.add(this.at(post, p.x, (p.y - 0.12) / 2, p.z), this.at(tie, p.x, p.y - 0.13, p.z, 0, Math.atan2(t.x, t.z)));
     }
+    this.melt(group);
     // The breaker: a gate that drops across the rail
     const gate = new T.Group(), g = Math.min(0.42, 1.5 / length), p = curve.getPointAt(g), t = curve.getTangentAt(g);
     const arm = this.box(0.6, 0.5, 0.34, C.warn, 0.06, { emissive: 0xffa000, emissiveIntensity: 0.35 });
