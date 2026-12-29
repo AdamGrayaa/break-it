@@ -32,12 +32,12 @@ kind load docker-image "break-it:$tag" --name break-it
 # The part that measures how busy each copy is. The autoscaler needs it.
 if ! kubectl -n kube-system get deployment metrics-server >/dev/null 2>&1; then
   kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.8.0/components.yaml >/dev/null
-  kubectl -n kube-system patch deployment metrics-server --type json --patch '[
-    {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--kubelet-insecure-tls"},
-    {"op": "replace", "path": "/spec/template/spec/containers/0/args/4", "value": "--metric-resolution=10s"}]' >/dev/null
+  kubectl -n kube-system patch deployment metrics-server --type json --patch \
+    '[{"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--kubelet-insecure-tls"}]' >/dev/null
 fi
 
 helm upgrade --install break-it chart --namespace shop --create-namespace --set image="break-it:$tag" --wait --timeout 5m >/dev/null
+kubectl -n kube-system rollout status deployment metrics-server --timeout 2m >/dev/null
 echo "The shop is open."
 echo "  Control room  http://localhost:8000"
 echo "  Shop          http://localhost:8080"
