@@ -22,13 +22,13 @@ export class Incidents {
     }
     const now = this.now;
     const seen = shoppers(frame), passed = Math.min(3, frame.time - last.time);
+    this.compare(last, frame); // the cause first, then what it did
     if (frame.failed_total > last.failed_total) {
       if (!now.failed) { now.hurt = frame.time; this.note(frame, "hurt", "The first shopper got an error"); }
       now.failed += Math.round(frame.failed_total - last.failed_total);
     }
     now.stand_in += seen.stand_in * passed;
     now.served += seen.ok * passed;
-    this.compare(last, frame);
     if (trouble) { now.quiet = null; return false; }
     now.quiet ??= frame.time;
     if (frame.time - now.quiet < QUIET) return false;

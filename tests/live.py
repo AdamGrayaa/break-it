@@ -1,6 +1,7 @@
 """Run every drill against the real, running shop and check that its answer is true.
 
     python -m tests.live          the six drills, about two minutes
+    python -m tests.live payment:down   only this one
     python -m tests.live rush     rush hour on Kubernetes: copies must be added
 """
 import asyncio
@@ -32,7 +33,10 @@ CHECKS = [
 
 async def drills(http):
     good = True
+    only = [name for name in sys.argv[1:] if ":" in name]
     for what, protected, seconds, claim, check in CHECKS:
+        if only and what not in only:
+            continue
         # Off protections leaves a long line of stuck requests behind, so that drill comes last.
         seen = await trial(http, what, protected, seconds)
         right = check(seen)

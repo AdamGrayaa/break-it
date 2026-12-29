@@ -36,7 +36,9 @@ async def place(request):
 
     async def save(db):
         cents = sum([await db.fetchval("SELECT cents FROM products WHERE sku = $1", sku) * count for sku, count in items.items()])
-        await db.execute("INSERT INTO orders (id, items, cents, status) VALUES ($1,$2,$3,'waiting') ON CONFLICT DO NOTHING",
+        await db.execute("INSERT INTO orders (id, items, cents, status) VALUES ($1,$2,$3,'waiting')"
+                         # The same number again means the shopper tries again. Only a failed order starts over.
+                         " ON CONFLICT (id) DO UPDATE SET status = 'waiting', queued = false, tried = now() WHERE orders.status = 'failed'",
                          order, json.dumps(items), cents)
         return cents
 
@@ -62,11 +64,21 @@ async def charge(order, cents):
 
 
 async def settle():
-    """Charge the orders that are still waiting, oldest first."""
+    """Charge the orders that are still waiting, oldest first.
+
+    Each copy marks the orders it takes, and skips those another copy is taking.
+    """
     late = await database.run(lambda db: db.fetch(
-        "SELECT id, cents FROM orders WHERE status = 'waiting' AND created < now() - interval '4 seconds' ORDER BY created LIMIT 40"))
-    for row in late:
-        await charge(row["id"], row["cents"])
+        "UPDATE orders SET tried = now() WHERE id IN (SELECT id FROM orders WHERE status = 'waiting'"
+        " AND tried < now() - interval '4 seconds' ORDER BY created LIMIT 40 FOR UPDATE SKIP LOCKED) RETURNING id, cents"))
+    for i, row in enumerate(late):
+        try:
+            await charge(row["id"], row["cents"])
+        except Unavailable:
+            # Let go of the rest, so that they are charged as soon as the bank is back.
+            await database.run(lambda db: db.execute(
+                "UPDATE orders SET tried = created WHERE id = ANY($1::text[])", [one["id"] for one in late[i:]]))
+            raise
 
 
 async def post_mails():
@@ -84,6 +96,13 @@ async def post_mails():
         await db.execute("UPDATE orders SET queued = true WHERE id = ANY($1::text[])", [row["id"] for row in rows])
 
     await database.run(work, timeout=3)
+
+
+async def queue_again():
+    """If the queue itself was lost, mails that never went out are queued once more. Sending twice is prevented by Mail."""
+    await database.run(lambda db: db.execute(
+        "UPDATE orders SET queued = false WHERE status = 'paid' AND queued AND created < now() - interval '4 minutes'"
+        " AND NOT EXISTS (SELECT 1 FROM mails WHERE order_id = orders.id)"))
 
 
 async def count():
@@ -111,6 +130,7 @@ service.app.add_routes([web.post("/orders", place)])
 service.every(1, settle)
 service.every(0.5, post_mails)
 service.every(1, count)
+service.every(60, queue_again)
 service.every(300, tidy)
 
 if __name__ == "__main__":

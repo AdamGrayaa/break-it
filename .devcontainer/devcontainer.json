@@ -1,7 +1,7 @@
 {
   // Opens the whole project in the browser, with a Kubernetes cluster inside. Nothing on your computer.
   "name": "Break-it control room",
-  "image": "mcr.microsoft.com/devcontainers/python:3.13",
+  "image": "mcr.microsoft.com/devcontainers/python:3.13-bookworm",
   "hostRequirements": { "cpus": 4 },
   "features": {
     "ghcr.io/devcontainers/features/docker-in-docker:2": {},

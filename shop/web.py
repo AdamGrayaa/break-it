@@ -53,6 +53,17 @@ async def products(_):
     return answer({"products": last_products, "levels": levels}, stand_in)
 
 
+async def look(request):
+    """The basket from last time, for a shopper who comes back."""
+    try:
+        _, items = await service.call("basket", "GET", f"/baskets/{visitor(request)}", timeout=0.5, retry=True)
+    except Unavailable:
+        if not service.protected:
+            raise
+        return answer({"items": {}}, "We can't open your basket right now.")
+    return answer({"items": items}, None)
+
+
 async def add(request):
     render()
     body = {"sku": str((await request.json())["sku"])[:40]}
@@ -86,7 +97,7 @@ async def checkout(request):
 
 service.app.add_routes([
     web.get("/", home), web.get("/api/products", products),
-    web.post("/api/baskets/{visitor}", add), web.post("/api/checkout/{visitor}", checkout),
+    web.get("/api/baskets/{visitor}", look), web.post("/api/baskets/{visitor}", add), web.post("/api/checkout/{visitor}", checkout),
 ])
 
 if __name__ == "__main__":

@@ -9,13 +9,16 @@ import os
 import asyncpg
 import redis.asyncio as redis
 
+from shop.service import PATIENCE
+
 TABLES = """
 CREATE TABLE IF NOT EXISTS products (sku text PRIMARY KEY, name text NOT NULL, colour text NOT NULL, cents int NOT NULL);
 CREATE TABLE IF NOT EXISTS stock (sku text PRIMARY KEY, left_over int NOT NULL CHECK (left_over >= 0));
-CREATE TABLE IF NOT EXISTS reservations (order_id text PRIMARY KEY, items jsonb NOT NULL);
+CREATE TABLE IF NOT EXISTS reservations (order_id text PRIMARY KEY, items jsonb NOT NULL, created timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS orders (
     id text PRIMARY KEY, items jsonb NOT NULL, cents int NOT NULL, status text NOT NULL,
-    queued boolean NOT NULL DEFAULT false, created timestamptz NOT NULL DEFAULT now());
+    queued boolean NOT NULL DEFAULT false,
+    created timestamptz NOT NULL DEFAULT now(), tried timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS orders_open ON orders (created) WHERE status = 'waiting' OR NOT queued;
 CREATE TABLE IF NOT EXISTS charges (order_id text PRIMARY KEY, cents int NOT NULL, created timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS mails (order_id text PRIMARY KEY, sent timestamptz NOT NULL DEFAULT now());
@@ -52,9 +55,19 @@ class Database:
     async def run(self, work, timeout=1.0, retry=False):
         """Run work(connection) as one transaction: all of it happens, or none of it."""
 
+        limit = timeout if self.service.protected else PATIENCE
+
         async def attempt():
-            async with self.pool.acquire() as connection, connection.transaction():
-                return await work(connection)
+            async with self.pool.acquire() as connection:
+                # Cancelling politely means waiting for the database to agree, and a slow database
+                # is slow at that too. So when time is up, drop the connection. Postgres then
+                # undoes the unfinished transaction by itself.
+                axe = asyncio.get_running_loop().call_later(limit, connection.terminate)
+                try:
+                    async with connection.transaction():
+                        return await work(connection)
+                finally:
+                    axe.cancel()
 
         return await self.service.guard("database", attempt, timeout, retry)
 

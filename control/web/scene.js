@@ -6,7 +6,7 @@ const C = {
   studio: 0xdfe5e6, plate: 0x74a893, rim: 0x7fa596, base: 0x1d463b, shell: 0xf4f3ee, dark: 0x21322d, steel: 0xc9ced0, brass: 0xd9a83f,
   good: 0x35c48b, warn: 0xffb224, bad: 0xf04432, off: 0x3a4a45, post: 0xf7c531, card: 0xc79a63, awning: 0xe2543c, glass: 0xffe3a8, blue: 0x2d5fa8,
 };
-const MOOD = { working: C.good, restarting: C.warn, slow: C.warn, errors: C.bad, down: C.bad };
+const MOOD = { working: C.good, restarting: C.warn, slow: C.warn, errors: C.bad, down: C.bad, crashed: C.bad };
 
 // Where things stand: x to the right, z towards you.
 const PLACES = {
@@ -388,7 +388,7 @@ export class Machine {
   move(dt) {
     const ease = 1 - Math.exp(-dt * 7), grey = new T.Color(0x6f7d78), t = this.clock;
     for (const part of Object.values(this.parts)) {
-      const down = part.state === "down", chosen = this.chosen === part.name;
+      const down = part.state === "down" || part.state === "crashed", chosen = this.chosen === part.name;
       part.dim += ((down ? 0.78 : 0) - part.dim) * ease;
       part.sink += ((down ? 1 : 0) - part.sink) * ease;
       part.jump = Math.max(0, part.jump - dt * 1.6);
@@ -434,7 +434,7 @@ export class Machine {
 
   resize() {
     const { clientWidth: w, clientHeight: h } = this.canvas;
-    if (!w || !h) return;
+    if (!w || !h || !this.renderer) return;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();

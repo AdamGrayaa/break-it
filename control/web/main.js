@@ -1,4 +1,4 @@
-import { ALARMS, FAULTS, PARTS, clock, condition, headline, percent, shoppers, span } from "./shop.js";
+import { ALARMS, FAULTS, PARTS, STATES, clock, condition, headline, percent, shoppers, span } from "./shop.js";
 import { Incidents, report, title } from "./incidents.js";
 import { DRILLS } from "./drills.js";
 import { connect } from "./source.js";
@@ -24,6 +24,7 @@ const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(va
 
 let frame = null, chosen = "payment", machine = null, shop = null;
 const history = [];
+let recent = []; // the visits of the last few seconds
 const incidents = new Incidents(saved("break-it.incidents", []));
 
 // Orders to the shop
@@ -32,6 +33,7 @@ async function send(order) {
   try { await shop.send(order); }
   catch (problem) { toast(`That didn't work: ${problem.message}. Try again in a moment.`); }
 }
+const inView = (node) => { const box = node.getBoundingClientRect(); return box.top < innerHeight * 0.7 && box.bottom > innerHeight * 0.3; };
 let toastTimer;
 function toast(text) {
   $("#toast").textContent = text;
@@ -54,23 +56,24 @@ let deskShape = "";
 function drawDesk(fresh) {
   if (!frame) return;
   const part = PARTS[chosen], state = condition(frame, chosen), data = frame.services[chosen], fault = frame.faults[chosen]?.kind;
+  const effect = frame.protected ? part.without : part.bare;
   const copies = data?.copies, up = copies?.filter((copy) => copy.up).length;
   // Buttons are rebuilt only when something about them changed, so that a press never gets lost.
-  const shape = [chosen, state, fault].join();
+  const shape = [chosen, state, fault, frame.protected].join();
   if (fresh || shape !== deskShape) {
     deskShape = shape;
     const focus = document.activeElement?.dataset?.press;
-    const press = (key, label, action, on) => el("button", { class: "key-cap", type: "button", "data-press": key, "aria-pressed": on == null ? null : String(on), onclick: action }, label);
+    const press = (key, label, action, on) => el("button", { class: "key-cap", type: "button", "data-press": key, disabled: key === "crash" && up === 0, "aria-pressed": on == null ? null : String(on), onclick: action }, label);
     const keys = el("div", { class: "keys" });
     if (part.kind === "service") keys.append(press("crash", "Crash a copy", () => send({ do: "crash", service: chosen }).then(() => toast(`One copy of ${part.name} just crashed.`))));
     for (const [kind, words] of Object.entries(FAULTS)) {
       if (kind === "errors" && part.kind === "store") continue;
       const on = fault === kind;
-      keys.append(press(kind, on ? "Fix it" : words.button, () => send(on ? { do: "fix", service: chosen } : { do: "break", service: chosen, fault: kind }), on));
+      keys.append(press(kind, on ? "Fix it" : words.button, () => send(on ? { do: "fix", service: chosen } : { do: "break", service: chosen, fault: kind }).then(() => { if (!inView($(".view"))) setTimeout(() => toast(headline(frame).text), 3000); }), on));
     }
     $("#part").replaceChildren(
-      el("p", { class: `state ${state}` }, { working: "Working", restarting: "Restarting" }[state] || FAULTS[state].state),
-      el("h2", {}, part.name), el("p", { class: "does" }, part.does), el("dl", { class: "gauges" }), keys, el("p", { class: "without" }, fault ? `${FAULTS[fault].tells} ${part.without}` : `If it breaks: ${part.without[0].toLowerCase()}${part.without.slice(1)}`));
+      el("p", { class: `state ${state}` }, STATES[state]),
+      el("h2", {}, part.name), el("p", { class: "does" }, part.does), el("dl", { class: "gauges" }), keys, el("p", { class: "without" }, fault ? `${FAULTS[fault].tells} ${effect}` : `If it breaks: ${effect[0].toLowerCase()}${effect.slice(1)}`));
     if (focus) $(`[data-press="${focus}"]`)?.focus();
   }
   const gauge = (name, value) => el("div", {}, el("dt", {}, name), el("dd", {}, value));
@@ -89,7 +92,7 @@ function drawLabels() {
   for (const button of box.children) {
     const name = button.dataset.part, state = condition(frame, name);
     button.className = `${state} ${name === chosen ? "chosen" : ""}`;
-    button.querySelector("span").textContent = state === "working" ? "" : state === "restarting" ? "restarting" : FAULTS[state].state.toLowerCase();
+    button.querySelector("span").textContent = state === "working" ? "" : state === "crashed" ? "crashed" : STATES[state].toLowerCase();
   }
 }
 function placeLabels() {
@@ -119,7 +122,11 @@ function drawAlarms() {
 const UMBRELLAS = [["Belair", "#c8452f", 39], ["Grund", "#1f5c57", 45], ["Kirchberg", "#e0a526", 52], ["Pfaffenthal", "#3c4f9c", 34]];
 let phoneShape = "";
 function drawPhone() {
-  const mainly = (kind) => { const seen = frame.visits[kind] || {}, all = (seen.ok || 0) + (seen.stand_in || 0) + (seen.failed || 0); return !all ? "ok" : seen.failed / all > 0.5 ? "failed" : seen.stand_in / all > 0.3 ? "stand_in" : "ok"; };
+  // Judged over a few seconds: one second holds only three or four checkouts.
+  const mainly = (kind) => {
+    const sum = (key) => recent.reduce((total, one) => total + (one[kind]?.[key] || 0), 0), failed = sum("failed"), standIn = sum("stand_in"), all = sum("ok") + standIn + failed;
+    return !all ? "none" : failed / all > 0.6 ? "failed" : failed / all > 0.04 ? "shaky" : standIn / all > 0.3 ? "stand_in" : "ok";
+  };
   const browse = mainly("browse"), noList = condition(frame, "catalog") !== "working" || condition(frame, "database") !== "working";
   const shape = [browse, noList, browse === "failed" && frame.wait > 4].join();
   if (shape !== phoneShape) {
@@ -138,9 +145,9 @@ function drawPhone() {
     }
   }
   const words = {
-    browse: ["Browsing", { ok: "Works", stand_in: "Works from a saved copy", failed: "Error" }],
-    basket: ["Filling a basket", { ok: "Works", stand_in: "Kept on their device", failed: "Error" }],
-    checkout: ["Checking out", { ok: "Paid", stand_in: "Accepted, charged later", failed: "Error" }],
+    browse: ["Browsing", { ok: "Works", stand_in: noList ? "Works from a saved copy" : "Works without stock numbers", shaky: "Fails sometimes", failed: "Error", none: "Nobody right now" }],
+    basket: ["Filling a basket", { ok: "Works", stand_in: "Kept on their device", shaky: "Fails sometimes", failed: "Error", none: "Nobody right now" }],
+    checkout: ["Checking out", { ok: "Paid", stand_in: "Accepted, charged later", shaky: "Fails sometimes", failed: "Error", none: "Nobody right now" }],
   };
   $("#kinds").replaceChildren(...Object.entries(words).map(([kind, [name, says]]) => el("div", {}, el("dt", {}, name), el("dd", { class: mainly(kind) }, says[mainly(kind)]))));
 }
@@ -159,13 +166,14 @@ function drawBooks() {
 const results = saved("break-it.drills", {});
 let drill = DRILLS[0], picked = null, run = null;
 function drawDrills() {
+  const inside = $(".drills").contains(document.activeElement);
   $("#drill-list").replaceChildren(...DRILLS.map((one) => el("li", {}, el("button", {
     type: "button", class: results[one.id] == null ? "" : results[one.id] ? "right" : "wrong", "aria-current": String(one === drill), disabled: Boolean(run),
     onclick: () => { drill = one; picked = null; drawDrills(); },
   }, el("span", { class: "mark", "aria-hidden": "true" }, results[one.id] == null ? "" : results[one.id] ? "✓" : "!"), one.title))));
   const box = $("#drill"), done = picked != null && !run;
   const choice = (text, i) => el("button", { type: "button", class: `choice ${done && i === drill.answer ? "correct" : ""} ${i === picked ? (done && i !== drill.answer ? "missed" : "picked") : ""}`, disabled: picked != null, onclick: () => start(i) }, text);
-  box.replaceChildren(el("h3", {}, drill.ask), el("div", { class: "choices" }, ...drill.choices.map(choice)));
+  box.replaceChildren(el("h3", { tabindex: "-1" }, drill.ask), el("div", { class: "choices" }, ...drill.choices.map(choice)));
   if (picked == null) box.append(el("p", { class: "why" }, "Pick your guess, and it breaks."));
   if (run) box.append(el("div", { class: "running" }, el("div", { class: "timer" }, el("i")), el("span", { id: "run-text" }, "")),
     el("div", { class: "go" }, el("button", { class: "outline", type: "button", onclick: () => stop(true) }, "Stop and fix it"), el("button", { class: "outline", type: "button", onclick: () => $(".room").scrollIntoView({ behavior: still ? "auto" : "smooth" }) }, "Watch the machine")));
@@ -176,6 +184,7 @@ function drawDrills() {
       el("p", { class: "why" }, `The words for it: ${drill.learn}.`),
       el("div", { class: "go" }, el("button", { class: "solid", type: "button", onclick: () => { drill = next; picked = null; drawDrills(); } }, "Next drill"), el("button", { class: "outline", type: "button", onclick: () => { picked = null; drawDrills(); } }, "Do it again")));
   }
+  if (inside) box.querySelector("h3").focus({ preventScroll: true }); // keep the keyboard where the person was
 }
 async function start(i) {
   picked = i;
@@ -203,7 +212,7 @@ function stop(early) {
   run = null;
   send({ do: "fix-all" }).then(() => send({ do: "protect", on: true }));
   if (early) picked = null;
-  else { results[drill.id] = picked === drill.answer; save("break-it.drills", results); toast(picked === drill.answer ? "You guessed right. The answer is under Drills." : "Drill over. The answer is under Drills."); }
+  else { results[drill.id] = picked === drill.answer; save("break-it.drills", results); if (!inView($("#drill"))) toast(picked === drill.answer ? "You guessed right. The answer is under Drills." : "Drill over. The answer is under Drills."); }
   drawDrills();
 }
 
@@ -241,6 +250,7 @@ function download(one) {
 function show(next, past = []) {
   const last = frame;
   frame = next;
+  recent = [...recent, frame.visits].slice(-4);
   for (const one of [...past, frame]) history.push({ time: one.time, ...shoppers(one), wait: one.wait });
   while (history.length && history[0].time < frame.time - 120) history.shift();
   const said = headline(frame).text;

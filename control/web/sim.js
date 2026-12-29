@@ -154,7 +154,7 @@ export class Shop {
 
   // Kubernetes adds storefront copies in a rush and takes them away again later.
   scale() {
-    this.rushFor = this.rush ? this.rushFor + 1 : Math.min(this.rushFor, 18) - 1;
+    this.rushFor = this.rush ? this.rushFor + 1 : Math.max(0, Math.min(this.rushFor, 18) - 1);
     const web = this.copies.web, want = this.rush ? Math.min(6, 2 + 2 * Math.floor(Math.max(0, this.rushFor - 8) / 9)) : this.rushFor > 0 ? web.length : 2;
     while (web.length < want) web.push(this.copy(this.time));
     if (web.length > want && !this.rush) web.pop();

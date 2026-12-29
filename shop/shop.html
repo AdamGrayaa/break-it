@@ -37,9 +37,13 @@ button:disabled{opacity:.4;cursor:default}
 </main>
 <script>
 // A pretend shop: no real money, no real umbrellas.
-const $ = (id) => document.getElementById(id), me = crypto.randomUUID?.() ?? String(Math.random()).slice(2).padEnd(12, "0");
+const $ = (id) => document.getElementById(id), me = remember();
 const basket = {};
 let prices = {}, order = null;
+function remember() { // who is shopping, so that the basket is still there after a reload
+  const fresh = crypto.randomUUID?.() ?? String(Math.random()).slice(2).padEnd(12, "0");
+  try { return (localStorage.parapluie ??= fresh); } catch { return fresh; }
+}
 const euros = (cents) => new Intl.NumberFormat("en", { style: "currency", currency: "EUR" }).format(cents / 100);
 function note(text, bad) { $("note").textContent = text || ""; $("note").className = bad ? "bad" : ""; }
 async function ask(path, body) {
@@ -84,7 +88,13 @@ $("pay").onclick = async () => {
   } catch { note("The checkout failed. Nothing was charged twice, so you can safely try again.", true); }
   count();
 };
-load();
+load().then(async () => {
+  try {
+    const { items } = await ask(`api/baskets/${me}`);
+    for (const sku in items) if (prices[sku]) basket[sku] = Math.max(basket[sku] || 0, items[sku]);
+    count();
+  } catch { /* an empty basket is a fine start */ }
+});
 </script>
 </body>
 </html>

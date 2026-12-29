@@ -34,7 +34,7 @@ if ! kubectl -n kube-system get deployment metrics-server >/dev/null 2>&1; then
   kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.8.0/components.yaml >/dev/null
   kubectl -n kube-system patch deployment metrics-server --type json --patch '[
     {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--kubelet-insecure-tls"},
-    {"op": "replace", "path": "/spec/template/spec/containers/0/args/3", "value": "--metric-resolution=10s"}]' >/dev/null
+    {"op": "replace", "path": "/spec/template/spec/containers/0/args/4", "value": "--metric-resolution=10s"}]' >/dev/null
 fi
 
 helm upgrade --install break-it chart --namespace shop --create-namespace --set image="break-it:$tag" --wait --timeout 5m >/dev/null

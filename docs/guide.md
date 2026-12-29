@@ -2,7 +2,7 @@
 
 ## The path of one order
 
-1. A shopper presses Pay. The **storefront** gives the order a number and passes it to **Orders**.
+1. A shopper presses Pay. Their browser gives the order a number, and the **storefront** passes it to **Orders**.
 2. Orders asks **Stock** to reserve the umbrellas.
 3. Orders writes the order in the **database** as "waiting".
 4. Orders asks **Payment** to charge the card. If that works, the order becomes "paid".
@@ -17,13 +17,13 @@ If step 4 fails, the shopper still gets a yes. The order stays "waiting", and Or
 | Timeout | Don't wait longer than a second for anyone | `guard` in `shop/service.py` |
 | Retry | Try once more, but only where doing it twice is harmless, and after a random pause | same place |
 | Circuit breaker | When half of the calls fail, stop calling for 4 seconds, then try one | `shop/breaker.py` |
-| Stand-in | Show the last product list, keep the basket on the device, promise to charge later | `shop/web.py`, `shop/orders.py` |
+| Stand-in | Show the last product list, let the browser keep the basket, promise to charge later | `shop/web.py`, `shop/orders.py` |
 
 The Protections switch turns all four off. Timeouts then become 30 seconds, a common library default.
 
 ## How breaking works
 
-Every service listens on two doors. Port 8080 is for the shop. Port 9000 is for operators: numbers, health, and orders to misbehave. A network rule lets only the control room and Prometheus reach port 9000.
+Every service listens on two doors. Port 8080 is for the shop. Port 9000 is for operators: numbers, health, and orders to misbehave. On Kubernetes, a network rule lets only the control room and Prometheus reach port 9000. With Docker alone there is no such rule, but the port is not open to the outside.
 
 - **Crash a copy**: the program ends on the spot. Whoever runs it has to bring it back.
 - **Cut off**: every call is refused.
@@ -67,6 +67,7 @@ Nothing on Azure: the project does not use it. A Codespace has free hours each m
 - The shoppers and the load are pretend, and so is the "work" of building a page.
 - There is one database. That is the shop's weak spot, and the last drill shows it.
 - The control room has no sign-in. It is only reachable from your own machine. Never put it on the internet like this.
+- Umbrellas reserved for a failed order go back on the shelf after two minutes, not at once.
 - Incident reports live in your browser, and only cover what happened while the page was open.
 - If you crash the same copy many times in a row, Kubernetes waits longer before each restart (10 seconds, then 20, then 40). That is on purpose, and called CrashLoopBackOff.
 
@@ -82,17 +83,19 @@ Try to answer each one before you read on.
 
 **How do you make sure nobody pays twice?** The browser makes the order number, and the database accepts one charge per number. A second request with the same number changes nothing. That is called idempotency. It matters most when the bank is slow: we give up waiting, but the charge still goes through later. The "double charges prevented" counter shows how often that happened.
 
-**What if Orders crashes after the payment and before the mail?** The order itself remembers that its mail was not queued yet. After the restart, Orders finds it and queues it. The queue only forgets a mail once it is sent, so a crash of Mail loses nothing either. This is a form of the outbox pattern.
+**What if Orders crashes after the payment and before the mail?** The order itself remembers that its mail was not queued yet. After the restart, Orders finds it and queues it. The queue only forgets a mail once it is sent, so a crash of Mail loses nothing either. This is a form of the outbox pattern. If the queue itself is lost, Orders notices paid orders without a mail after four minutes and queues them again.
+
+**Why isn't a timeout on a database query enough?** Stopping a query politely means asking the database to undo it, and a slow database is slow at that too. My 1 second timeout took 33 seconds until I dropped the connection instead. Postgres then undoes the work by itself.
 
 **What is an error budget?** I promise that 99 of 100 visits work. The 1 that may fail is the budget. While there is some left, you can take risks. When it is spent, reliability comes first.
 
 **Why do your alarms start with shoppers?** People should be woken for what users feel, not for a busy processor. A crashed copy that nobody noticed can wait until morning, so it is a ticket and not a page.
 
-**What is the difference between readiness and liveness?** Not ready means "send me no shoppers for now". Not alive means "restart me". Mixing them up makes things worse: if a service counted as dead whenever the database is away, Kubernetes would restart healthy copies for nothing.
+**What is the difference between readiness and liveness?** Not ready means "send me no shoppers for now". Not alive means "restart me". Mixing them up makes things worse: if a service counted as dead whenever the database is away, Kubernetes would restart healthy copies for nothing. That is also why a copy that starts while the database is away says "alive, but not ready".
 
 **How does Kubernetes know when to add copies?** It measures the processor use of each storefront copy. Above the target of about 60% it adds up to 2 copies every 10 seconds, to 6 at most. It takes them away slowly, so that a second wave doesn't catch it out. Measuring takes a while, so the first half minute of a rush still hurts.
 
-**What happens when a copy is taken away on purpose?** It gets a signal, says "not ready", finishes what it is doing and leaves. No request is lost. A crash is the opposite: everything in progress is gone.
+**What happens when a copy is taken away on purpose?** It gets a signal, says "not ready", finishes what it is doing and leaves. Losing a request is rare then. A crash is the opposite: everything in progress is gone.
 
 **Why two copies of everything, and one database?** The services keep no data, so copies are easy. A database is hard to copy, because the copies must agree. The next step would be a managed database with a standby, such as Azure Database for PostgreSQL.
 

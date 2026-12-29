@@ -52,7 +52,7 @@ class Service:
         self.fault = None  # None, "down", "slow" or "errors"
         self.protected = True  # timeouts, retries, breakers and stand-ins
         self.rush = False
-        self.leaving = False
+        self.ready = self.leaving = False
         self.breakers = {}
         self.slots = asyncio.Semaphore(SLOTS)
         self.waiting = 0
@@ -81,9 +81,13 @@ class Service:
                     return web.json_response({"error": "broken on purpose"}, status=500)
                 response = await handler(request)
                 result = "error" if response.status >= 500 else "ok"
+                if self.leaving:
+                    response.force_close()  # ask for the next thing somewhere else
                 return response
         except Unavailable as problem:
             return web.json_response({"error": str(problem)}, status=503)
+        except OSError:
+            return web.Response(status=499)  # the caller left while we were busy, so nobody reads this
         except web.HTTPException:
             result = "ok"  # not found, bad request: the service did its job
             raise
@@ -149,7 +153,7 @@ class Service:
 
     async def health(self, _):
         """Kubernetes sends no shoppers to a copy that answers 503 here."""
-        return web.json_response(self.state(), status=503 if self.fault == "down" or self.leaving else 200)
+        return web.json_response(self.state(), status=200 if self.ready and not self.leaving and self.fault != "down" else 503)
 
     async def alive(self, _):
         return web.Response(text="alive")
@@ -195,6 +199,12 @@ class Service:
 
         self.jobs.append(loop)
 
+    @staticmethod
+    async def open_door(app, port):
+        runner = web.AppRunner(app, access_log=None)
+        await runner.setup()
+        await web.TCPSite(runner, port=port).start()
+
     async def main(self, setup=None):
         self.http = aiohttp.ClientSession(
             connector=aiohttp.TCPConnector(limit=0, ttl_dns_cache=1, keepalive_timeout=5),
@@ -205,12 +215,12 @@ class Service:
             web.get("/metrics", self.metrics), web.get("/health", self.health), web.get("/alive", self.alive),
             web.post("/wish", self.orders_from_control), web.post("/crash", self.crash),
         ])
+        # The operators' door opens first: "alive, but not ready" is the truth while we wait for a database.
+        await self.open_door(admin, ADMIN_PORT)
         if setup:
             await setup()
-        for app, port in ((admin, ADMIN_PORT), (self.app, PORT)):
-            runner = web.AppRunner(app, access_log=None)
-            await runner.setup()
-            await web.TCPSite(runner, port=port).start()
+        await self.open_door(self.app, PORT)
+        self.ready = True
         self.log.info("ready")
         # Kubernetes says SIGTERM when it takes a copy away. Say "not ready" first, so that no new
         # shoppers arrive, and finish what we are doing. Nobody notices a planned goodbye.

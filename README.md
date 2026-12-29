@@ -2,6 +2,8 @@
 
 A small online shop made of nine parts, and a control room to break them on purpose. Crash a service, cut off the database, slow down the bank, and watch the shop work around it and recover, live.
 
+**[Try the demo](https://adamgrayaa.github.io/break-it/)**. It runs in your browser, with a simulated shop.
+
 ![The control room while Payment is cut off](docs/room.png)
 
 ```mermaid

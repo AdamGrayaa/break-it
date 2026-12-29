@@ -1,4 +1,4 @@
-// Guess first, then watch it happen. Each answer is checked against the real shop in tests/test_live.py.
+// Guess first, then watch it happen. Each answer is checked against the real shop in tests/live.py.
 export const DRILLS = [
   {
     id: "payment", title: "The bank stops answering", order: { do: "break", service: "payment", fault: "down" }, protected: true, seconds: 14,
