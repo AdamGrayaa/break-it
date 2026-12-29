@@ -38,10 +38,11 @@ async def drills(http):
         if only and what not in only:
             continue
         # Off protections leaves a long line of stuck requests behind, so that drill comes last.
-        seen = await trial(http, what, protected, seconds)
+        # The bank needs a moment to be trusted again: a readiness check, then the breaker's rest.
+        seen = await trial(http, what, protected, seconds, rest=15 if what == "payment:down" else 7)
         right = check(seen)
         good &= right
-        print("ok  " if right else "WRONG", f"{what:14}", claim, seen["during"], f"{seen['failed']:.0f} failed", seen["orders"], flush=True)
+        print("ok  " if right else "WRONG", f"{what:14}", claim, seen["during"], f"{seen['failed']:.0f} failed", seen["orders"], "afterwards", seen["end"]["orders"], flush=True)
     return good
 
 

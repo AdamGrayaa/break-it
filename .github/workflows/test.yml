@@ -52,6 +52,7 @@ jobs:
       - name: Break it, and check that it recovers
         run: python -m tests.live
       - name: Rush hour
+        if: ${{ !cancelled() }}
         run: python -m tests.live rush
       - name: What happened, if something went wrong
         if: failure()
@@ -59,6 +60,8 @@ jobs:
           kubectl --namespace shop get pods,hpa
           kubectl --namespace shop get events --sort-by .lastTimestamp | tail -30
           kubectl --namespace shop logs deployment/control --tail 50
+          kubectl --namespace kube-system describe pods --selector k8s-app=metrics-server | tail -40
+          kubectl --namespace kube-system logs --selector k8s-app=metrics-server --tail 30
 
   # Puts the demo online. GitHub offers this for free on public repositories only.
   demo:
